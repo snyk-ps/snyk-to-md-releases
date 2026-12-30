@@ -1,0 +1,48 @@
+name: Set up snyk-to-md
+description: Adds the snyk-to-md command to PATH on Linux and macOS runners.
+
+runs:
+  using: composite
+  steps:
+    - name: Check runner OS
+      if: runner.os == 'Windows'
+      shell: bash
+      run: |
+        echo "::error::snyk-to-md setup supports Linux and macOS runners only."
+        exit 1
+
+    - name: Set up Python for snyk-to-md
+      id: python
+      uses: actions/setup-python@v5
+      with:
+        python-version: "3.12"
+        # Leave the Python version used by the calling workflow unchanged.
+        update-environment: false
+
+    - name: Install snyk-to-md
+      shell: bash
+      env:
+        PYTHON_PATH: ${{ steps.python.outputs.python-path }}
+      run: |
+        set -euo pipefail
+
+        # Release tags contain the zipapp and its checksum. Branches do not.
+        cd "$GITHUB_ACTION_PATH"
+        if [ ! -f snyk-to-md ] || [ ! -f snyk-to-md.sha256 ]; then
+          echo "::error::This ref does not contain snyk-to-md. Pin the action to a release tag, not a branch."
+          exit 1
+        fi
+
+        if command -v sha256sum >/dev/null; then
+          sha256sum -c snyk-to-md.sha256
+        else
+          shasum -a 256 -c snyk-to-md.sha256
+        fi
+
+        install_dir="$(mktemp -d "$RUNNER_TEMP/snyk-to-md.XXXXXX")"
+        mkdir "$install_dir/bin"
+        cp snyk-to-md "$install_dir/snyk-to-md.pyz"
+        printf '#!/bin/sh\nexec "%s" "%s" "$@"\n' \
+          "$PYTHON_PATH" "$install_dir/snyk-to-md.pyz" > "$install_dir/bin/snyk-to-md"
+        chmod +x "$install_dir/bin/snyk-to-md"
+        echo "$install_dir/bin" >> "$GITHUB_PATH"

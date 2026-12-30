@@ -1,0 +1,68 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test-action:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install from a ref without a zipapp
+        id: missing
+        continue-on-error: true
+        uses: ./
+
+      - name: Build stub zipapp with a wrong checksum
+        run: |
+          python3 -m zipapp tests/stub -p "/usr/bin/env python3" -o snyk-to-md
+          printf '%064d  snyk-to-md\n' 0 > snyk-to-md.sha256
+
+      - name: Install with a wrong checksum
+        id: mismatch
+        continue-on-error: true
+        uses: ./
+
+      - name: Check that both installs failed
+        env:
+          MISSING: ${{ steps.missing.outcome }}
+          MISMATCH: ${{ steps.mismatch.outcome }}
+        run: |
+          test "$MISSING" = failure
+          test "$MISMATCH" = failure
+          if command -v snyk-to-md; then
+            echo "::error::snyk-to-md was added to PATH by a failed install."
+            exit 1
+          fi
+
+      - name: Write the correct checksum
+        run: |
+          if command -v sha256sum >/dev/null; then
+            sha256sum snyk-to-md > snyk-to-md.sha256
+          else
+            shasum -a 256 snyk-to-md > snyk-to-md.sha256
+          fi
+
+      - name: Install
+        uses: ./
+
+      - name: Check the installed command
+        run: |
+          echo '{}' > "$RUNNER_TEMP/valid file.json"
+          echo '{not json' > "$RUNNER_TEMP/malformed.json"
+
+          snyk-to-md "$RUNNER_TEMP/valid file.json" | grep "## Executive Summary"
+
+          code=0
+          snyk-to-md "$RUNNER_TEMP/malformed.json" || code=$?
+          test "$code" -eq 4
